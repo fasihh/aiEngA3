@@ -1,0 +1,56 @@
+
+==============================================================================
+STRATEGY: whole  (7 docs -> 7 chunks)
+
+Q: Can I bring my dog to the cafe?
+  1. d=0.181  faq.txt#0              [-]  (1622 chars)
+  2. d=0.212  menu_drinks.txt#0      [-]  (1365 chars)
+  3. d=0.216  story.txt#0            [-]  (1142 chars)
+
+Q: Are you open on Wednesday?
+  1. d=0.164  hours_access.txt#0     [-]  (1236 chars)
+  2. d=0.185  menu_drinks.txt#0      [-]  (1365 chars)
+  3. d=0.191  story.txt#0            [-]  (1142 chars)
+
+Q: Which cakes are safe for someone who cannot eat dairy?
+  1. d=0.167  allergens.txt#0        [-]  (1601 chars)
+  2. d=0.203  menu_food.txt#0        [-]  (1182 chars)
+  3. d=0.215  menu_drinks.txt#0      [-]  (1365 chars)
+
+Q: How do I get there by train?
+  1. d=0.203  hours_access.txt#0     [-]  (1236 chars)
+  2. d=0.221  faq.txt#0              [-]  (1622 chars)
+  3. d=0.221  menu_food.txt#0        [-]  (1182 chars)
+
+Q: Is there a place to sit outside?
+  1. d=0.180  faq.txt#0              [-]  (1622 chars)
+  2. d=0.188  hours_access.txt#0     [-]  (1236 chars)
+  3. d=0.198  story.txt#0            [-]  (1142 chars)
+
+==============================================================================
+STRATEGY: paragraph  (7 docs -> 33 chunks)
+
+Q: Can I bring my dog to the cafe?
+  1. d=0.146  faq.txt#3              [ANIMALS]  (217 chars)
+  2. d=0.179  faq.txt#0              [-]  (473 chars)
+  3. d=0.181  faq.txt#5              [TAKEAWAY]  (183 chars)
+
+Q: Are you open on Wednesday?
+  1. d=0.144  hours_access.txt#0     [WHEN WE ARE OPEN]  (460 chars)
+  2. d=0.181  menu_drinks.txt#0      [ESPRESSO BAR]  (463 chars)
+  3. d=0.185  faq.txt#0              [-]  (473 chars)
+
+Q: Which cakes are safe for someone who cannot eat dairy?
+  1. d=0.136  allergens.txt#1        [WITHOUT MILK]  (412 chars)
+  2. d=0.185  allergens.txt#2        [WITHOUT WHEAT]  (245 chars)
+  3. d=0.197  menu_drinks.txt#2      [TEA AND OTHER THINGS]  (505 chars)
+
+Q: How do I get there by train?
+  1. d=0.153  hours_access.txt#2     [GETTING HERE]  (302 chars)
+  2. d=0.201  faq.txt#0              [-]  (473 chars)
+  3. d=0.208  hours_access.txt#1     [WHERE WE ARE]  (206 chars)
+
+Q: Is there a place to sit outside?
+  1. d=0.164  faq.txt#0              [-]  (473 chars)
+  2. d=0.167  faq.txt#1              [POWER OUTLETS]  (379 chars)
+  3. d=0.169  faq.txt#4              [CHILDREN]  (158 chars)

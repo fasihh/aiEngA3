@@ -1,0 +1,52 @@
+========================================================================
+Café questions (grounded prompt)
+========================================================================
+
+Q: What time do you open on Saturday?
+  LLM chose tool : search_knowledge {'query': 'Saturday opening time', 'top_k': 5}
+  tool returned  : ['hours_access.txt > WHEN WE ARE OPEN', 'menu_food.txt > SANDWICHES', 'staff_handbook.txt > SHIFTS', 'story.txt > THE OWNER', 'story.txt > THE NEIGHBOURHOOD']
+  ANSWER: We open on Saturday at 9:00 am. (Source: **hours_access.txt**)
+
+Q: Which drinks can be made without dairy?
+  LLM chose tool : search_knowledge {'query': 'drinks without dairy', 'top_k': 10}
+  tool returned  : ['allergens.txt > WITHOUT MILK', 'menu_drinks.txt > TEA AND OTHER THINGS', 'faq.txt > TAKEAWAY', 'menu_drinks.txt > ESPRESSO BAR', 'allergens.txt > WITHOUT WHEAT', 'allergens.txt > WITHOUT ANIMAL PRODUCTS', 'menu_drinks.txt > BREWED COFFEE', 'staff_handbook.txt > CLOSING', 'allergens.txt > A NOTE ON THE KITCHEN', 'staff_handbook.txt > OPENING']
+  ANSWER: **Drinks that can be served without dairy**
+
+- **All espresso‑based drinks** – you can request oat milk or soy milk instead of dairy milk【1†source: allergens.txt】.  
+- **Brewed coffee options** – pour‑over, cold brew, and the daily refill contain no dairy unless you add it【7†source: menu_drinks.txt】.  
+- **Tea & other drinks** – Genmaicha, Chamomile with honey, and Yuzu soda are dairy‑free【2†source: menu_drinks.txt】.  
+
+(Assam with steamed milk and the thick drinking chocolate require dairy and cannot be made dairy‑free.)
+
+Q: How do I get there from the station?
+  LLM chose tool : search_knowledge {'query': 'how to get to the café from the station', 'top_k': 5}
+  tool returned  : ['hours_access.txt > GETTING HERE', 'staff_handbook.txt > OPENING', 'staff_handbook.txt > CLOSING', 'faq.txt', 'faq.txt > TAKEAWAY']
+  ANSWER: From the nearest station (Central Station on the Blue line), take the south exit, walk toward the river, and turn right at the second traffic light. The walk takes about six minutes. 【source: hours_access.txt】
+
+Q: Are dogs allowed inside?
+  LLM chose tool : search_knowledge {'query': 'dogs allowed inside', 'top_k': 5}
+  tool returned  : ['faq.txt > ANIMALS', 'faq.txt > CHILDREN', 'faq.txt > LOST PROPERTY', 'allergens.txt > PLEASE TELL US', 'hours_access.txt > WHEN WE ARE OPEN']
+  ANSWER: Dogs may sit on the small terrace at the top of the stairs, but they are not allowed inside the café room. (Source: **faq.txt – ANIMALS**)
+
+Q: Do you take reservations?
+  LLM chose tool : search_knowledge {'query': 'reservations', 'top_k': 5}
+  tool returned  : ['faq.txt > POWER OUTLETS', 'menu_food.txt > ALL DAY PLATES', 'faq.txt > LOST PROPERTY', 'menu_drinks.txt > ESPRESSO BAR', 'menu_drinks.txt > BREWED COFFEE']
+  ANSWER: We don’t take reservations for parties of one or two. If you have a group of five or more, you can send us a message the day before and we’ll hold the long window table for you. (Source: **faq.txt** – “DO YOU TAKE RESERVATIONS?”)
+
+========================================================================
+Out-of-scope question
+========================================================================
+
+--- plain prompt (no safeguard) ---
+
+Q: Do you offer home delivery, and do you have a loyalty card?
+  LLM chose tool : search_knowledge {'query': 'home delivery loyalty card café', 'top_k': 5}
+  tool returned  : ['menu_drinks.txt > BREWED COFFEE', 'menu_drinks.txt > ESPRESSO BAR', 'menu_drinks.txt > TEA AND OTHER THINGS', 'faq.txt > TAKEAWAY', 'menu_food.txt > ALL DAY PLATES']
+  ANSWER: We don’t have any information in our current documents about a home‑delivery service or a loyalty card, so it looks like we don’t offer either of those at the moment. If anything changes, we’ll be sure to let our regulars know!
+
+--- grounded prompt (safeguard) ---
+
+Q: Do you offer home delivery, and do you have a loyalty card?
+  LLM chose tool : search_knowledge {'query': 'home delivery', 'top_k': 5}
+  tool returned  : ['menu_food.txt > ALL DAY PLATES', 'menu_food.txt > PASTRY CASE', 'menu_food.txt > SANDWICHES', 'staff_handbook.txt > CLOSING', 'staff_handbook.txt > OPENING']
+  ANSWER: The available documents do not contain any information about home delivery or a loyalty card, so I can’t confirm whether the café offers those services.

@@ -1,0 +1,256 @@
+\documentclass[10pt,a4paper]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[margin=0.72in]{geometry}
+\usepackage{microtype}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage[hidelinks]{hyperref}
+
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{3.5pt}
+\renewcommand{\arraystretch}{1.08}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+
+\makeatletter
+\renewcommand\section{\@startsection{section}{1}{\z@}{-9pt plus -2pt minus -1pt}{3pt}{\large\bfseries}}
+\renewcommand\subsection{\@startsection{subsection}{2}{\z@}{-5pt plus -1pt minus -1pt}{1pt}{\normalsize\bfseries}}
+\makeatother
+
+\title{\vspace{-1.2cm}\textbf{Building a Knowledge Assistant Bot}\\[2pt]
+\large AI Engineering \textbullet{} Practical Assignment 3}
+\author{Fasih Hasan}
+\date{November 2026}
+
+\begin{document}
+\maketitle
+\vspace{-0.9cm}
+
+%------------------------------------------------------------------
+\section{Overview}
+
+The task was to build a question-answering assistant for a small caf\'e, one step at a time. The caf\'e's information (menu, prices, allergens, opening hours, accessibility notes, FAQs and staff rules) lives in seven plain text files. I cut those files into passages, store their embeddings in ChromaDB, offer the search as tools on an MCP server, and then let an LLM use those tools: once per question in Part C, and repeatedly inside a ReAct loop in Part D. Everything is Python and runs with \texttt{uv}. The LLM is \texttt{openai/gpt-oss-120b} on Groq's free tier, and the embeddings come from the local \texttt{intfloat/multilingual-e5-small} model. The full run of the code is reproduced at the end, and 29 automated tests pass.
+
+{\scriptsize
+\begin{verbatim}
+ question --> ChatAssistant (Part C) or ReActAgent (Part D) <--> LLM (Groq)
+                  |  tool calls
+                  v
+              MCP client --- JSON-RPC over stdio ---> MCP server: search_knowledge | list_documents | get_document
+                                                                      |
+                                                                      v
+                                                      ChromaDB + e5 embeddings (7 files -> 33 chunks)
+\end{verbatim}}
+
+%------------------------------------------------------------------
+\section{Part A: The RAG pipeline}
+
+\textbf{How a document becomes searchable.} The loader reads the seven files (about 10,000 characters in all). Each file is split into chunks, and every chunk gets an id such as \texttt{faq.txt\#3} plus its document name and section heading as metadata. The embedding model turns each chunk into a vector (the e5 model expects a ``passage:'' prefix on stored text, which the code adds), and ChromaDB stores the text, vector and metadata on disk using cosine distance. At question time the question is embedded the same way, with a ``query:'' prefix, ChromaDB returns the $K$ nearest chunks, and each one comes back with its distance. Smaller means closer.
+
+\textbf{What each piece does.} The \emph{embedding model} turns text into numbers so that similar meanings end up close together. The \emph{vector database} stores those numbers next to the original text and finds the nearest ones quickly. \emph{Similarity search} ranks the stored chunks by their cosine distance to the question. \emph{Top-$K$} is how many of the closest chunks are kept: with $K$ too small the answer may not be among them, and with $K$ too large the LLM has more irrelevant text to wade through. I used $K=5$ by default.
+
+\textbf{Semantic search versus keyword matching.} The words ``bike'' and ``phone'' do not appear anywhere in the documents, so a keyword search finds nothing. The vector search still returns the right section first:
+
+\begin{center}\small
+\begin{tabularx}{\textwidth}{@{}Y l r Y@{}}
+\toprule
+Query & Top result & Dist. & Why it works \\
+\midrule
+``Where should I leave my bike?'' & \texttt{hours\_access.txt} $\rightarrow$ PARKING AND BICYCLES & 0.166 & bike is close in meaning to bicycles \\
+``Can I pay with my phone?'' & \texttt{faq.txt} $\rightarrow$ PAYMENT & 0.161 & the text says contactless cards and QR payment apps \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\textbf{Test questions.} I asked five questions and looked at the top three results. The table shows the best hit for each of two ways of splitting the documents: whole files, and my improvement, which splits each file by section.
+
+\begin{center}\small
+\begin{tabularx}{\textwidth}{@{}Y Y Y Y@{}}
+\toprule
+Question & Whole files: top hit & By section: top hit & Relevant? \\
+\midrule
+Can I bring my dog to the cafe? & \texttt{faq.txt} (0.181), 1,622 chars & \texttt{faq.txt} $\rightarrow$ ANIMALS (0.146), 217 chars & Both. Only the section isolates the answer: dogs on the terrace, not inside \\
+Are you open on Wednesday? & \texttt{hours\_access.txt} (0.164) & \texttt{hours\_access.txt} $\rightarrow$ WHEN WE ARE OPEN (0.144) & Both. Wednesday is closed \\
+Which cakes are safe if I cannot eat dairy? & \texttt{allergens.txt} (0.167) & \texttt{allergens.txt} $\rightarrow$ WITHOUT MILK (0.136) & Both. The cakes contain butter \\
+How do I get there by train? & \texttt{hours\_access.txt} (0.203) & \texttt{hours\_access.txt} $\rightarrow$ GETTING HERE (0.153) & Both \\
+Is there a place to sit outside? & \texttt{faq.txt} (0.180) & \texttt{faq.txt} intro (0.164) & Whole: partly, the terrace sentence is somewhere in the file. Sections: no, the terrace section is not in the top 3 \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Terminal output for the first question (rank, distance, chunk id, section, length):
+
+{\scriptsize
+\begin{verbatim}
+STRATEGY: whole                                         STRATEGY: paragraph (by section)
+  1. d=0.181  faq.txt#0   [-]        (1622 chars)         1. d=0.146  faq.txt#3  [ANIMALS]   (217 chars)
+  2. d=0.212  menu_drinks.txt#0 [-]   (1365 chars)         2. d=0.179  faq.txt#0  [-]         (473 chars)
+  3. d=0.216  story.txt#0 [-]         (1142 chars)         3. d=0.181  faq.txt#5  [TAKEAWAY]  (183 chars)
+\end{verbatim}}
+
+\textbf{The improvement: chunking by section.} Each file is split on blank lines, and the ALL-CAPS section headings are tracked. Paragraphs are packed into chunks of up to 500 characters, and each chunk starts with the document title and its heading so it still makes sense on its own. The seven documents become 33 chunks of roughly 160 to 500 characters, where the whole files ran 1,100 to 1,600. Whole-file search already found the right file for four of the five questions, so the gain is precision: the best match moved closer on every question (for the train question from 0.203 to 0.153), and the passage handed to the LLM shrank from a whole file to one section.
+
+Two things did not work. The ``sit outside'' question still fails, because the question says \emph{outside} and the document says \emph{terrace}, and this small embedding model does not connect them. I also noticed late that my heading detector skips headings that end in a question mark, so the reservations answer ends up inside the POWER OUTLETS chunk. It still gets retrieved, but the fix would be to allow a question mark in the heading pattern.
+
+%------------------------------------------------------------------
+\section{Part B: Retrieval through MCP}
+
+\textbf{The initialization exchange.} I first spoke MCP by hand, with no SDK: the client starts the server as a child process and writes one JSON object per line to its stdin, and the server answers on stdout. The handshake takes two messages. \texttt{initialize} is a request, so it has an \texttt{id}: the client says which protocol version it speaks and who it is, and the server replies with its capabilities, its name and some instructions. \texttt{notifications/initialized} is a notification, so it has no \texttt{id} and nothing comes back; it just tells the server the client is ready.
+
+{\scriptsize
+\begin{verbatim}
+--> {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},
+     "clientInfo":{"name":"raw-client","version":"0.1.0"}}}
+<-- {"jsonrpc":"2.0","id":1,"result":{"capabilities":{"tools":{"listChanged":false}, ...},"instructions":"This server
+     gives access to the documents of a friendly information assistant for a small cafe. ...",
+     "protocolVersion":"2025-06-18","serverInfo":{"name":"knowledge-server","version":""}}}
+--> {"jsonrpc":"2.0","method":"notifications/initialized"}
+\end{verbatim}}
+
+\textbf{\texttt{tools/list} and \texttt{tools/call}.} \texttt{tools/list} asks the server what it can do. Each tool comes back with a name, a description and a JSON Schema for its arguments, which is exactly the menu the LLM later chooses from. \texttt{tools/call} runs one tool by name with arguments and returns its output as content blocks. If something goes wrong, the reply carries \texttt{isError: true} rather than the server crashing; calling a tool that does not exist shows this.
+
+\textbf{Server, client and tools.} The server runs on the official Python SDK over stdio, and the client is a small wrapper around the SDK's \texttt{ClientSession}. The server exposes three tools:
+
+\begin{center}\small
+\begin{tabularx}{\textwidth}{@{}l l Y@{}}
+\toprule
+Tool & Arguments & Returns \\
+\midrule
+\texttt{search\_knowledge} & \texttt{query}, \texttt{top\_k} (default 5), \texttt{source} (optional) & ranked passages with source document and distance \\
+\texttt{list\_documents} & none & the names of all indexed documents \\
+\texttt{get\_document} & \texttt{name} & the full text of one document \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\textbf{One call traced from client to server and back.} My code calls the client's \texttt{call\_tool}, the SDK writes a request line to the server, the server runs \texttt{search\_knowledge}, which queries ChromaDB, and the formatted passages go back on stdout as a tool result. This is the pair of messages (the text is shortened):
+
+{\scriptsize
+\begin{verbatim}
+--> {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"search_knowledge",
+     "arguments":{"query":"can I bring a dog","top_k":2}}}
+<-- {"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"[1] source: faq.txt > ANIMALS (distance: 0.16)\n
+     Cafe - Questions We Get Asked\nANIMALS\nDogs are welcome on the small terrace at the top of the stairs, but not\n
+     inside the room itself. ..."}]}}
+\end{verbatim}}
+
+\textbf{What MCP does and does not do.} MCP standardizes how a client finds out which tools a server has and how it calls them, so any MCP client could use this server without custom code. It does not search anything. The document search is ordinary code behind the tool, and MCP only carries the question in and the result out.
+
+%------------------------------------------------------------------
+\section{Part C: Connecting the LLM and RAG}
+
+\textbf{The sequence for one question.} (1) The question and a system prompt go to the LLM together with the tool definitions from \texttt{tools/list}. (2) The LLM replies with a request to call \texttt{search\_knowledge} and chooses the arguments itself. (3) My code, not the LLM, sends \texttt{tools/call} to the MCP server. (4) The retrieved passages come back and are added to the conversation as a tool message. (5) The LLM is called again, told to answer from those passages, and writes the response.
+
+\textbf{Five questions on different topics.}
+
+\begin{center}\small
+\begin{tabularx}{\textwidth}{@{}Y Y Y Y@{}}
+\toprule
+Question & Query the LLM chose & Top retrieved source & Answer \\
+\midrule
+What time do you open on Saturday? & ``Saturday opening time'' & \texttt{hours\_access} $\rightarrow$ WHEN WE ARE OPEN & Correct: 9:00 am \\
+Which drinks can be made without dairy? & ``drinks without dairy'' & \texttt{allergens} $\rightarrow$ WITHOUT MILK & Correct: espresso drinks with oat or soy milk, teas, yuzu soda. It also called brewed coffee dairy-free, which the documents only imply \\
+How do I get there from the station? & ``how to get to the caf\'e from the station'' & \texttt{hours\_access} $\rightarrow$ GETTING HERE & Correct: south exit, towards the river, right at the second traffic light \\
+Are dogs allowed inside? & ``dogs allowed inside'' & \texttt{faq} $\rightarrow$ ANIMALS & Mostly: terrace only. It left out that assistance animals are welcome anywhere \\
+Do you take reservations? & ``reservations'' & \texttt{faq} $\rightarrow$ POWER OUTLETS (the text sits in that chunk) & Correct: groups of five or more message the day before \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+In an earlier run the LLM chose \texttt{list\_documents} for two of these questions, which only returns file names. It then wanted to search, but this one-shot flow allows a single tool call, so I got a ``could not produce an answer'' fallback. Adding a line to the system prompt about when to use which tool fixed it.
+
+\textbf{A question that is not in the documents.} I asked ``Do you offer home delivery, and do you have a loyalty card?''. Neither is mentioned anywhere.
+
+{\scriptsize
+\begin{verbatim}
+--- plain prompt (no safeguard) ---
+ANSWER: We don't have any information in our current documents about a home-delivery service or a loyalty card, so it
+looks like we don't offer either of those at the moment. If anything changes, we'll be sure to let our regulars know!
+--- grounded prompt (safeguard) ---
+ANSWER: The available documents do not contain any information about home delivery or a loyalty card, so I can't confirm
+whether the cafe offers those services.
+\end{verbatim}}
+
+With the grounded prompt (answer only from the tool results, say so when the information is missing, never invent anything) the assistant said it could not confirm either, in both runs. With the plain prompt it made things up, and what it made up changed between runs: once it stated flatly that there was no delivery and no loyalty card, and in the run above it admitted the documents were silent but still concluded ``we don't offer either''. Neither claim is in the documents. Beyond the prompt, a safeguard I would add is a distance cutoff: if every retrieved passage is farther than some threshold, the tool returns ``no relevant passages'', so a weak match is never presented as evidence.
+
+%------------------------------------------------------------------
+\section{Part D: The iterative ReAct agent}
+
+\textbf{The loop.} I wrote it by hand in Python with no agent framework. The LLM chooses a tool call or a final answer, my code executes the call against the MCP server, and the result goes back into the history before the next decision.
+
+{\scriptsize
+\begin{verbatim}
+for step in range(1, MAX_STEPS + 1):
+    decision = llm.decide(history, tools)      # reason: a tool call or a final answer
+    if isinstance(decision, FinalAnswer):
+        return decision
+    result = validate_and_call(decision)       # act: my code runs the MCP tool
+    history += [tool_call, tool_result]        # observe: the result goes back to the LLM
+return SAFE_STOP_MESSAGE
+\end{verbatim}}
+
+Invalid tool names and malformed arguments are caught before anything runs: the call is checked against the tool's JSON Schema, and the LLM gets an error observation that lists the valid tools so it can correct itself. Tool errors and malformed LLM output (for example, arguments that are not valid JSON) are also returned as observations, and an identical repeated call is refused. The whole history is kept across iterations. \texttt{MAX\_STEPS} is 8; on the last step the LLM gets no tools and must answer from what it has, and only if that fails does the user see a fixed safe-stop message.
+
+\textbf{Trace for the challenge request.} ``I'm planning to visit the caf\'e with my cat. Can I sit outside, what food options are available, and are there any allergy considerations?'' The reasoning column paraphrases what the model wrote.
+
+\begin{center}\footnotesize
+\begin{tabularx}{\textwidth}{@{}c Y Y Y Y@{}}
+\toprule
+\# & Reasoning & Tool and arguments & Result & Next decision \\
+\midrule
+1 & Three things to answer; see what documents exist & \texttt{list\_documents \{\}} & 7 file names & Search for the cat and outside question \\
+2 & Pet policy is probably in the FAQ & \texttt{search\_knowledge \{"query": "cat outside seating policy", "top\_k": 5\}} & 5 passages, \texttt{faq.txt} $\rightarrow$ ANIMALS among them (0.21) & Dogs are welcome on the terrace, cats are not mentioned, so unconfirmed. Get the menu next \\
+3 & Need the food options & \texttt{get\_document \{"name": "menu\_food.txt"\}} & the full food menu & Get allergy information \\
+4 & Need allergy information & \texttt{get\_document \{"name": "allergens.txt"\}} & the full allergen notes & One more check on cats \\
+5 & Double-check for any mention of cats & \texttt{search\_knowledge \{"query": "cat", "top\_k": 5\}} & 5 passages, nothing about cats & Enough evidence: stop \\
+6 & --- & final answer & --- & --- \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+The same run as the program printed it (one iteration and the stop, with lines shortened and the final answer condensed):
+
+{\scriptsize
+\begin{verbatim}
+--- iteration 2 --------------------------------------------------
+REASON   : ... First check faq or hours_access for pet policy. Search for cat or pet policy.
+ACT      : search_knowledge({"query": "cat outside seating policy", "top_k": 5})
+OBSERVE  : 5 passages: hours_access.txt > PARKING AND BICYCLES (0.21), faq.txt > POWER OUTLETS (0.21),
+           faq.txt > ANIMALS (0.21), ...
+NEXT     : decide again with the new observation in history
+--- iteration 6 --------------------------------------------------
+DECISION : final answer (enough evidence, stop)
+=== FINAL ANSWER [answered, 5 tool calls] ===
+Confirmed: food menu; allergy notes (milk, wheat, nuts, animal products, eggs, shared kitchen surfaces).
+Not confirmed: whether cats are allowed to sit outside (the policy only mentions dogs on the
+terrace). Please check with the cafe.
+\end{verbatim}}
+
+I checked the final answer against the documents and found nothing invented. One thing I would like better is that it never says plainly that the caf\'e has a terrace.
+
+\textbf{More than one tool call, and stopping early.} The challenge request has three separate parts, so it needed several calls, and the first result (dogs only) decided what stayed unconfirmed. For ``What time do you open on Saturday?'' the agent searched once, saw the Saturday hours and answered, so it stopped after a single call. Neither run hit the step limit.
+
+\textbf{One-shot versus ReAct.} In Part C the LLM picks a tool before it has seen any result and cannot follow up. In the ReAct loop the reasoning and decision happen inside \texttt{llm.decide}, which sees the whole history; the action is my code running the chosen MCP tool; and the observation is the result appended to the history. After every observation the LLM chooses again between another call and a final answer, so each lookup can depend on the one before it.
+
+\textbf{A limitation.} The agent sometimes makes calls it does not need. In the run above it opened with \texttt{list\_documents} even though the prompt says to use that only when someone asks what exists, and at step 5 it searched for ``cat'' again after its own reasoning at step 3 had already concluded that cats were not covered. In an earlier run it made a second, nearly identical search for the Saturday question right after saying it was ready to answer. The decision to stop is left entirely to the LLM, and what it says it will do is not always what it does. It costs time, tokens and free-tier rate limit, but I have not seen it cause a wrong answer. I would address it by checking, before each further call, whether the evidence already covers every part of the question; by refusing a new search whose query means almost the same as an earlier one, using embedding similarity and not only exact matches; and by keeping a list of the sub-questions in the request so the loop ends once each has evidence or is marked unconfirmed.
+
+%------------------------------------------------------------------
+\section{Tests and reproducibility}
+
+The 29 tests cover the two ways of splitting documents, retrieval, the MCP tools, the one-shot chat flow and 12 agent scenarios (several calls then an answer, no tool, unknown tool, invalid arguments, duplicate call, tool failure, malformed LLM output, oversized result, step limit, and the forced final answer), plus one end-to-end test over real stdio. The live runs against Groq are saved in the \texttt{reports/} folder, and model output varies a little between runs. To reproduce everything:
+
+{\scriptsize
+\begin{verbatim}
+uv sync && cp .env.example .env          # then set CAFE_LLM_PROVIDER=groq and GROQ_API_KEY
+uv run cafe-index                                              # build the ChromaDB index
+uv run python walkthrough/01_rag_compare.py                    # Part A
+uv run python walkthrough/02_mcp_raw.py                        # Part B, raw JSON-RPC
+uv run python walkthrough/03_mcp_sdk.py                        # Part B, SDK client
+uv run --env-file .env python walkthrough/04_llm_rag.py        # Part C
+uv run --env-file .env python walkthrough/05_react_agent.py    # Part D
+\end{verbatim}}
+
+\end{document}

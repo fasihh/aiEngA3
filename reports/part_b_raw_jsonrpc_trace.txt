@@ -1,0 +1,51 @@
+
+========================================================================
+1. initialize (request, has an id): agree on version and capabilities
+========================================================================
+
+--> CLIENT SENDS
+{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "raw-client", "version": "0.1.0"}}}
+
+<-- SERVER REPLIES
+{"jsonrpc":"2.0","id":1,"result":{"capabilities":{"prompts":{"listChanged":false},"resources":{"listChanged":false,"subscribe":false},"tools":{"listChanged":false}},"instructions":"This server gives access to the documents of a friendly information assistant for a small café. Answer only from what the tools return.","protocolVersion":"2025-06-18","serverInfo":{"name":"knowledge-server","version":""}}}
+
+========================================================================
+2. notifications/initialized (notification, NO id): nothing comes back
+========================================================================
+
+--> CLIENT SENDS
+{"jsonrpc": "2.0", "method": "notifications/initialized"}
+
+========================================================================
+3. tools/list: discover what the server offers
+========================================================================
+
+--> CLIENT SENDS
+{"jsonrpc": "2.0", "id": 2, "method": "tools/list"}
+
+<-- SERVER REPLIES
+{"jsonrpc":"2.0","id":2,"result":{"tools":[{"description":"Search the knowledge base by meaning and return the most relevant passages.\n\nUse this to find facts. Phrase the query as the topic or question being looked\nup. If the first results do not contain the answer, try again with different\nwording. An answer that is not in the results should be treated as unknown.\n\nArgs:\n    query: What to look for, e.g. \"opening hours\" or \"can I bring a dog\".\n    top_k: How many passages to return  ... [cut: line is 2210 chars]
+
+   tools found: ['search_knowledge', 'list_documents', 'get_document']
+
+========================================================================
+4. tools/call: invoke one tool with arguments
+========================================================================
+
+--> CLIENT SENDS
+{"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "search_knowledge", "arguments": {"query": "can I bring a dog", "top_k": 2}}}
+
+<-- SERVER REPLIES
+{"jsonrpc":"2.0","id":3,"result":{"content":[{"text":"[1] source: faq.txt > ANIMALS (distance: 0.16)\nCafe - Questions We Get Asked\nANIMALS\nDogs are welcome on the small terrace at the top of the stairs, but not\ninside the room itself. There is a water bowl by the terrace door. Assistance\nanimals are welcome anywhere.\n\n[2] source: faq.txt > CHILDREN (distance: 0.21)\nCafe - Questions We Get Asked\nCHILDREN\nVery welcome. We have two high chairs and a box of wooden blocks under the\nbook sh ... [cut: line is 1089 chars]
+
+========================================================================
+5. tools/call with a bad name: errors are reported, not crashes
+========================================================================
+
+--> CLIENT SENDS
+{"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "does_not_exist", "arguments": {}}}
+
+<-- SERVER REPLIES
+{"jsonrpc":"2.0","id":4,"result":{"content":[{"text":"Unknown tool: does_not_exist","type":"text"}],"isError":true}}
+
+server exited with code 0
